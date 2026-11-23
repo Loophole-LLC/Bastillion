@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -53,6 +54,9 @@ import static org.mockito.Mockito.when;
  * already-registered terminals, never anyone else's. The onMessage/onClose tests below set the
  * private session/sessionId/httpSession fields directly via reflection, the same state a real
  * onOpen would have produced, rather than going through onOpen itself.
+ * <p>
+ * Every message also re-runs that auth check, so the onMessage tests
+ * authenticate first; the tests after them cover a login lost after the socket opened.
  * <p>
  * onOpen's *reject* path is exercised directly further down: the servlet container never runs
  * AuthFilter against this endpoint's WebSocket upgrade request (see AuthFilter/BaseKontroller -
@@ -76,9 +80,35 @@ class SecureShellWSTest {
         setField("httpSession", mock(HttpSession.class));
     }
 
+    private MockedStatic<AuthDB> authDB;
+
     @AfterEach
     void resetSchSessionMap() {
         SecureShellKtrl.setUserSchSessionMap(new ConcurrentHashMap<>());
+        if (authDB != null) {
+            authDB.close();
+        }
+    }
+
+    /**
+     * Gives this connection an HttpSession that passes AuthUtil.authenticatedUserType, the
+     * state of a socket whose login is still valid. AuthDB stays mocked until the test ends, so
+     * a test can then revoke the token by restubbing AuthDB.isAuthorized.
+     */
+    private HttpSession authenticate(int timeoutMinutes) throws Exception {
+        HttpSession httpSession = mock(HttpSession.class);
+        // lenient: tests that then revoke the token never reach the timeout or this AuthDB stub
+        lenient().when(httpSession.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("token123"));
+        lenient().when(httpSession.getAttribute(AuthUtil.USER_ID)).thenReturn(encryptedAttribute("5"));
+        lenient().when(httpSession.getAttribute(AuthUtil.TIMEOUT)).thenReturn(timeoutString(timeoutMinutes));
+        setField("httpSession", httpSession);
+        authDB = mockStatic(AuthDB.class);
+        authDB.when(() -> AuthDB.isAuthorized(5L, "token123")).thenReturn(Auth.MANAGER);
+        return httpSession;
+    }
+
+    private HttpSession authenticate() throws Exception {
+        return authenticate(10);
     }
 
     private void setField(String name, Object value) throws Exception {
@@ -208,6 +238,7 @@ class SecureShellWSTest {
 
     @Test
     void plainCommandIsPrintedVerbatimToTheMatchingTerminal() throws Exception {
+        authenticate();
         openWebSocketSession();
         PrintStream commander = registerOwnTerminal(1);
 
@@ -218,6 +249,7 @@ class SecureShellWSTest {
 
     @Test
     void keyCodeWritesTheMappedControlBytes() throws Exception {
+        authenticate();
         openWebSocketSession();
         PrintStream commander = registerOwnTerminal(1);
 
@@ -229,6 +261,7 @@ class SecureShellWSTest {
 
     @Test
     void unmappedKeyCodeIsSilentlyIgnored() throws Exception {
+        authenticate();
         openWebSocketSession();
         PrintStream commander = registerOwnTerminal(1);
 
@@ -241,8 +274,7 @@ class SecureShellWSTest {
     @Test
     void heartbeatIsIgnoredAndDoesNotResetSessionTimeout() throws Exception {
         openWebSocketSession();
-        HttpSession httpSession = mock(HttpSession.class);
-        setField("httpSession", httpSession);
+        HttpSession httpSession = authenticate();
 
         ws.onMessage("heartbeat");
 
@@ -250,7 +282,132 @@ class SecureShellWSTest {
     }
 
     @Test
+    void commandWithValidAuthExtendsTheSessionTimeout() throws Exception {
+        openWebSocketSession();
+        HttpSession httpSession = authenticate();
+        registerOwnTerminal(1);
+
+        ws.onMessage("{\"id\":[\"1\"],\"command\":\"ls\"}");
+
+        verify(httpSession).setAttribute(eq(AuthUtil.TIMEOUT), any());
+    }
+
+    // ---- onMessage: authorization lost after the socket opened ------
+    // onOpen used to be the only auth check, so an already open terminal kept forwarding
+    // keystrokes after its login was revoked, timed out or logged out. Each case must drop the
+    // command, close the socket and disconnect the SSH channel behind it.
+
+    @Test
+    void revokedLoginCannotSendCommandsToAnAlreadyOpenTerminal() throws Exception {
+        jakarta.websocket.Session wsSession = openWebSocketSession();
+        authenticate();
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+        // e.g. the user was deleted, or logged in elsewhere and replaced the token
+        authDB.when(() -> AuthDB.isAuthorized(5L, "token123")).thenReturn(null);
+
+        ws.onMessage("{\"id\":[\"1\"],\"command\":\"id\"}");
+
+        assertTerminalShutDown(wsSession, terminal);
+    }
+
+    @Test
+    void timedOutLoginCannotSendCommandsOrReviveTheSession() throws Exception {
+        jakarta.websocket.Session wsSession = openWebSocketSession();
+        HttpSession httpSession = authenticate(-10);
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+
+        ws.onMessage("{\"id\":[\"1\"],\"command\":\"id\"}");
+
+        assertTerminalShutDown(wsSession, terminal);
+        // A keystroke must not push the expired timeout forward - that would make AuthFilter
+        // accept the browser's ordinary /admin/* requests again.
+        verify(httpSession, never()).setAttribute(eq(AuthUtil.TIMEOUT), any());
+    }
+
+    @Test
+    void loggedOutSessionCannotSendCommandsToAnAlreadyOpenTerminal() throws Exception {
+        jakarta.websocket.Session wsSession = openWebSocketSession();
+        HttpSession httpSession = mock(HttpSession.class);
+        // AuthUtil.deleteAllSession invalidates the HttpSession at logout
+        when(httpSession.getAttribute(any())).thenThrow(new IllegalStateException("invalidated"));
+        setField("httpSession", httpSession);
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+
+        ws.onMessage("{\"id\":[\"1\"],\"command\":\"id\"}");
+
+        assertTerminalShutDown(wsSession, terminal);
+    }
+
+    @Test
+    void heartbeatClosesAnIdleTerminalWhoseLoginWasRevoked() throws Exception {
+        jakarta.websocket.Session wsSession = openWebSocketSession();
+        authenticate();
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+        authDB.when(() -> AuthDB.isAuthorized(5L, "token123")).thenReturn(null);
+
+        ws.onMessage("heartbeat");
+
+        assertTerminalShutDown(wsSession, terminal);
+    }
+
+    @Test
+    void closeIfNoLongerAuthenticatedLeavesAValidSocketOpen() throws Exception {
+        jakarta.websocket.Session wsSession = mock(jakarta.websocket.Session.class);
+        setField("session", wsSession);
+        authenticate();
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+
+        assertFalse(ws.closeIfNoLongerAuthenticated());
+
+        verify(wsSession, never()).close(any());
+        verify(terminal.channel, never()).disconnect();
+        assertTrue(SecureShellKtrl.getUserSchSessionMap().containsKey(SESSION_ID));
+    }
+
+    @Test
+    void sshChannelsAreTornDownEvenIfClosingTheSocketFails() throws Exception {
+        jakarta.websocket.Session wsSession = openWebSocketSession();
+        org.mockito.Mockito.doThrow(new java.io.IOException("already broken")).when(wsSession).close(any());
+        authenticate();
+        RegisteredTerminal terminal = registerOwnSshTerminal(1);
+        authDB.when(() -> AuthDB.isAuthorized(5L, "token123")).thenReturn(null);
+
+        assertTrue(ws.closeIfNoLongerAuthenticated());
+
+        verify(terminal.channel).disconnect();
+        verify(terminal.jschSession).disconnect();
+        assertFalse(SecureShellKtrl.getUserSchSessionMap().containsKey(SESSION_ID));
+    }
+
+    private record RegisteredTerminal(PrintStream commander, Channel channel, Session jschSession) {
+    }
+
+    private RegisteredTerminal registerOwnSshTerminal(int instanceId) {
+        PrintStream commander = mock(PrintStream.class);
+        Channel channel = mock(Channel.class);
+        Session jschSession = mock(Session.class);
+        SchSession schSession = sshSession(channel, jschSession);
+        schSession.setCommander(commander);
+
+        UserSchSessions sessions = new UserSchSessions();
+        sessions.getSchSessionMap().put(instanceId, schSession);
+        SecureShellKtrl.getUserSchSessionMap().put(SESSION_ID, sessions);
+        return new RegisteredTerminal(commander, channel, jschSession);
+    }
+
+    private static void assertTerminalShutDown(jakarta.websocket.Session wsSession, RegisteredTerminal terminal)
+            throws Exception {
+        verify(terminal.commander, never()).print(org.mockito.ArgumentMatchers.anyString());
+        verify(terminal.commander, never()).write((byte[]) any());
+        assertEquals(CloseReason.CloseCodes.VIOLATED_POLICY, closeCodeFrom(wsSession));
+        verify(terminal.channel).disconnect();
+        verify(terminal.jschSession).disconnect();
+        assertFalse(SecureShellKtrl.getUserSchSessionMap().containsKey(SESSION_ID));
+    }
+
+    @Test
     void malformedJsonIsLoggedNotThrown() throws Exception {
+        authenticate();
         openWebSocketSession();
 
         assertDoesNotThrow(() -> ws.onMessage("not valid json {{{"));
@@ -258,6 +415,7 @@ class SecureShellWSTest {
 
     @Test
     void aClientCannotReachAnotherSessionsTerminalByGuessingItsId() throws Exception {
+        authenticate();
         openWebSocketSession();
         // Another (still-open) user's terminal, tracked under a different Bastillion
         // sessionId than this connection's.
@@ -279,6 +437,7 @@ class SecureShellWSTest {
     void unregisteredInstanceIdWithinOwnSessionIsIgnoredNotCrashed() throws Exception {
         // References an instance id (2) that was never added to this connection's own
         // session - e.g. a closed/stale terminal tab. Must be skipped, not NPE.
+        authenticate();
         openWebSocketSession();
         PrintStream commander = registerOwnTerminal(1);
 
@@ -294,6 +453,7 @@ class SecureShellWSTest {
         // a real window where the map holds a SchSession with every field - including
         // getCommander() - still null. A keystroke landing in that window must be skipped,
         // not NPE, the same as a completely unregistered id.
+        authenticate();
         openWebSocketSession();
         UserSchSessions sessions = new UserSchSessions();
         sessions.getSchSessionMap().put(1, new SchSession());

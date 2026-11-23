@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.0.5]
+
+### Security
+
+- **High: an open terminal kept working after its login was revoked, expired or logged out.** The terminal WebSocket checked authentication only when it connected. After that it forwarded every keystroke to the SSH session and streamed its output back, even after a manager deleted the user, the session timed out, or the user logged out, and none of those closed the socket. A keystroke on an expired session also renewed the session timeout, so the browser's other pages started working again. Every message, the browser's heartbeat included, now repeats the connection-time check, and the output stream rechecks every 10 seconds. A terminal whose login is no longer valid is closed and its SSH sessions disconnected. Found by Liam Giannini (@Liam-G).
+
+### Changed
+
+- **An idle terminal now closes when the session times out.** Typing in a terminal still keeps the session alive, but a terminal left untouched for longer than `sessionTimeout` (15 minutes by default) is disconnected, the same as the rest of the web UI. Previously it stayed open indefinitely.
+
 ## [6.0.4]
 
 ### Security

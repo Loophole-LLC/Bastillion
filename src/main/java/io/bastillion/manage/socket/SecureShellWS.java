@@ -72,7 +72,8 @@ public class SecureShellWS {
             this.sessionId = AuthUtil.getSessionId(httpSession);
             this.session = session;
 
-            run = new SentOutputTask(sessionId, session, UserDB.getUser(AuthUtil.getUserId(httpSession)));
+            run = new SentOutputTask(sessionId, session, UserDB.getUser(AuthUtil.getUserId(httpSession)),
+                    this::closeIfNoLongerAuthenticated);
             Thread thread = new Thread(run);
             thread.start();
         } catch (GeneralSecurityException | SQLException ex) {
@@ -86,21 +87,63 @@ public class SecureShellWS {
      * never invoked for this endpoint's WebSocket upgrade request. Deliberately does not
      * extend the session timeout the way AuthFilter does - a terminal left open should not
      * keep the session alive on its own.
+     * <p>
+     * An IllegalStateException means the HttpSession was invalidated (logout, container expiry),
+     * which is just as unauthenticated as a missing token.
      */
     private boolean isAuthenticated() {
         try {
             return AuthUtil.authenticatedUserType(httpSession) != null;
+        } catch (IllegalStateException ex) {
+            return false;
         } catch (GeneralSecurityException | SQLException | java.text.ParseException ex) {
             log.error(ex.toString(), ex);
             return false;
         }
     }
 
+    /**
+     * Re-applies the onOpen auth check to an already open terminal socket. Authorization can be
+     * lost after the socket opened - the user is deleted or their token is replaced, the session
+     * times out, or they log out - and nothing else closes the socket when that happens. If the
+     * check fails, closes the WebSocket and tears down its SSH channels immediately (not just
+     * via the container's later onClose callback, so a close that fails or is delayed still
+     * leaves no live channel behind).
+     *
+     * @return true if the socket was closed because it is no longer authenticated
+     */
+    public boolean closeIfNoLongerAuthenticated() {
+        if (isAuthenticated()) {
+            return false;
+        }
+        try {
+            if (session != null && session.isOpen()) {
+                session.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Session expired or revoked"));
+            }
+        } catch (IOException | IllegalStateException ex) {
+            log.error(ex.toString(), ex);
+        } finally {
+            onClose();
+        }
+        return true;
+    }
+
 
     @OnMessage
     public void onMessage(String message) {
 
-        if (session.isOpen() && StringUtils.isNotEmpty(message) && !"heartbeat".equals(message)) {
+        if (!session.isOpen() || StringUtils.isEmpty(message)) {
+            return;
+        }
+
+        // Authorization is re-checked on every message, heartbeats included, so a socket whose
+        // login was revoked, timed out or logged out can't send another keystroke - and an idle
+        // but still-heartbeating terminal is closed within one heartbeat interval.
+        if (closeIfNoLongerAuthenticated()) {
+            return;
+        }
+
+        if (!"heartbeat".equals(message)) {
 
             try {
                 Map jsonRoot = new Gson().fromJson(message, Map.class);
@@ -156,7 +199,7 @@ public class SecureShellWS {
 
 
     @OnClose
-    public void onClose() {
+    public synchronized void onClose() {
 
         // Authentication can reject a socket before a Bastillion session id is assigned.
         // The container may still invoke onClose for that rejected connection.
