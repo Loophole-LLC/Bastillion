@@ -14,6 +14,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **An idle terminal now closes when the session times out.** Typing in a terminal still keeps the session alive, but a terminal left untouched for longer than `sessionTimeout` (15 minutes by default) is disconnected, the same as the rest of the web UI. Previously it stayed open indefinitely.
 
+### Documentation
+
+- **Rotating the application key.** The README now has step-by-step instructions for replacing the application key once systems are registered, on a schedule or after a suspected compromise, for both `KEY_MANAGEMENT=manage` and `KEY_MANAGEMENT=append`. The new key goes on every system before Bastillion switches to it, so Bastillion never loses access part-way through.
+
+### Dependencies
+
+- `org.eclipse.jetty:jetty-server`, `jetty-security`, `org.eclipse.jetty.ee10:jetty-ee10-webapp` and `org.eclipse.jetty.ee10.websocket:jetty-ee10-websocket-jakarta-server` 12.1.14 → 12.1.15
+- `org.thymeleaf:thymeleaf` 3.1.6 → 3.1.7
+- `org.bouncycastle:bcprov-jdk18on` 1.86 → 1.87
+- `org.apache.commons:commons-lang3` 3.21.0 → 3.22.0
+- `bootstrap` 5.3.8 → 5.3.9, `jquery` 4.0.0 → 4.1.0
+- Build only: `exec-maven-plugin` 3.6.4 → 3.7.0, `github/codeql-action` 4.39.3 → 4.39.4
+
 ## [6.0.4]
 
 ### Security
