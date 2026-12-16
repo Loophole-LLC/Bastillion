@@ -143,7 +143,15 @@ public class LoginKtrl extends BaseKontroller {
                         addError(AUTH_ERROR_EXPIRED_ACCOUNT);
                         return "/login.html";
                     }
-                    case OTP_ENROLLMENT_REQUIRED -> retVal = "redirect:/admin/viewOTP.ktrl";
+                    case OTP_ENROLLMENT_REQUIRED -> {
+                        // With OTP required, enrollment is the only way on: AuthFilter holds
+                        // the session to the enrollment pages until it's done. With it
+                        // optional, the page can be skipped.
+                        if (OTPKtrl.requireOTP) {
+                            AuthUtil.setOtpEnrollmentRequired(getRequest().getSession(), true);
+                        }
+                        retVal = "redirect:/admin/viewOTP.ktrl";
+                    }
                     case SUCCESS -> retVal = "redirect:/admin/menu.html";
                 }
                 // Checked after the switch, not inside one branch: the check used to live in

@@ -31,6 +31,7 @@ public class AuthUtil {
     public static final String AUTH_TOKEN = "authToken";
     public static final String TIMEOUT = "timeout";
     public static final String PASSWORD_CHANGE_REQUIRED = "passwordChangeRequired";
+    public static final String OTP_ENROLLMENT_REQUIRED = "otpEnrollmentRequired";
     // Password a fresh install gives the admin account (see DBInitServlet.insertDefaultAdmin)
     public static final String DEFAULT_PASSWORD = "changeme";
     private static final String TIMEOUT_FORMAT = "MMddyyyyHHmmss";
@@ -110,6 +111,30 @@ public class AuthUtil {
      */
     public static boolean isPasswordChangeRequired(HttpSession session) {
         return session != null && Boolean.TRUE.equals(session.getAttribute(PASSWORD_CHANGE_REQUIRED));
+    }
+
+    /**
+     * Marks this session as signed in without OTP while oneTimePassword=required, by a user
+     * who has not enrolled yet. Until enrollment, AuthFilter admits it to the enrollment pages
+     * only, and the terminal WebSocket refuses it.
+     *
+     * @param session  http session
+     * @param required true to require OTP enrollment, false once it is done
+     */
+    public static void setOtpEnrollmentRequired(HttpSession session, boolean required) {
+        if (required) {
+            session.setAttribute(OTP_ENROLLMENT_REQUIRED, Boolean.TRUE);
+        } else {
+            session.removeAttribute(OTP_ENROLLMENT_REQUIRED);
+        }
+    }
+
+    /**
+     * @param session http session
+     * @return true if OTP is required and this session's user has not enrolled yet
+     */
+    public static boolean isOtpEnrollmentRequired(HttpSession session) {
+        return session != null && Boolean.TRUE.equals(session.getAttribute(OTP_ENROLLMENT_REQUIRED));
     }
 
     /**

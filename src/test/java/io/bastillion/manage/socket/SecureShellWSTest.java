@@ -198,6 +198,18 @@ class SecureShellWSTest {
     }
 
     @Test
+    void rejectsConnectionFromASessionThatMustEnrollInOtp() throws Exception {
+        HttpSession httpSession = authenticate();
+        // lenient: read after the password-change flag, a different getAttribute argument
+            org.mockito.Mockito.lenient().when(httpSession.getAttribute(AuthUtil.OTP_ENROLLMENT_REQUIRED)).thenReturn(Boolean.TRUE);
+        jakarta.websocket.Session wsSession = mock(jakarta.websocket.Session.class);
+
+        ws.onOpen(wsSession, null);
+
+        assertEquals(CloseReason.CloseCodes.VIOLATED_POLICY, closeCodeFrom(wsSession));
+    }
+
+    @Test
     void rejectsConnectionWhenSessionHasTimedOut() throws Exception {
         HttpSession httpSession = mock(HttpSession.class);
         when(httpSession.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("token123"));

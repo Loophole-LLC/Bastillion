@@ -249,6 +249,9 @@ class LoginKtrlTest {
             String view = ktrl.loginSubmit();
 
             assertEquals("redirect:/admin/viewOTP.ktrl", view);
+            // oneTimePassword=optional in the test JVM: enrollment can be skipped, so the
+            // session is not held to it (with required, AuthUtil.OTP_ENROLLMENT_REQUIRED is set)
+            verify(session, never()).setAttribute(eq(AuthUtil.OTP_ENROLLMENT_REQUIRED), any());
         }
     }
 
@@ -353,6 +356,9 @@ class LoginKtrlTest {
             String view = ktrl.loginSubmit();
 
             assertEquals("redirect:/admin/viewOTP.ktrl", view);
+            // oneTimePassword=optional in the test JVM: enrollment can be skipped, so the
+            // session is not held to it (with required, AuthUtil.OTP_ENROLLMENT_REQUIRED is set)
+            verify(session, never()).setAttribute(eq(AuthUtil.OTP_ENROLLMENT_REQUIRED), any());
         }
     }
 

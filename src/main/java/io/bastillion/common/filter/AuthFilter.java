@@ -45,6 +45,12 @@ public class AuthFilter implements Filter {
     private static final Set<String> PASSWORD_CHANGE_PATHS = Set.of(
             "/admin/userSettings.ktrl", "/admin/passwordSubmit.ktrl");
 
+    private static final String OTP_ENROLLMENT_PAGE = "/admin/viewOTP.ktrl?";
+    // The only paths a session that must enroll in OTP may reach: the enrollment page, the QR
+    // code image it shows, and the form post that saves the secret.
+    private static final Set<String> OTP_ENROLLMENT_PATHS = Set.of(
+            "/admin/viewOTP.ktrl", "/admin/qrImage.ktrl", "/admin/otpSubmit.ktrl");
+
     public void init(FilterConfig config) throws ServletException {
 
     }
@@ -103,11 +109,13 @@ public class AuthFilter implements Filter {
                     && !PASSWORD_CHANGE_PATHS.contains(servletRequest.getServletPath())) {
                 // Signed in with the default password: only the page that changes it is
                 // reachable until it is changed. Logout (/logout.ktrl) is outside this filter.
-                // CSRFFilter runs after this one and checks GETs too, so the redirect carries
-                // the session's token, as DispatcherServlet adds it to a "redirect:".
-                servletResponse.sendRedirect(servletRequest.getContextPath() + PASSWORD_CHANGE_PAGE
-                        + "&" + SecurityFilter._CSRF + "="
-                        + servletRequest.getSession().getAttribute(SecurityFilter._CSRF));
+                redirectWithCsrf(servletRequest, servletResponse, PASSWORD_CHANGE_PAGE);
+            } else if (!AuthUtil.isPasswordChangeRequired(servletRequest.getSession())
+                    && AuthUtil.isOtpEnrollmentRequired(servletRequest.getSession())
+                    && !OTP_ENROLLMENT_PATHS.contains(servletRequest.getServletPath())) {
+                // OTP is required and this user hasn't enrolled: only enrollment is reachable.
+                // Checked after the password, so a first login changes that first.
+                redirectWithCsrf(servletRequest, servletResponse, OTP_ENROLLMENT_PAGE);
             } else {
                 chain.doFilter(req, resp);
             }
@@ -116,5 +124,17 @@ public class AuthFilter implements Filter {
             log.error(ex.toString(), ex);
             throw new ServletException("Request processing failed");
         }
+    }
+
+    /**
+     * CSRFFilter runs after this one and checks GETs too, so the redirect carries the
+     * session's token, as DispatcherServlet adds it to a "redirect:".
+     *
+     * @param page context-relative path ending in "?" or in a query string
+     */
+    private static void redirectWithCsrf(HttpServletRequest request, HttpServletResponse response, String page)
+            throws IOException {
+        response.sendRedirect(request.getContextPath() + page + (page.endsWith("?") ? "" : "&")
+                + SecurityFilter._CSRF + "=" + request.getSession().getAttribute(SecurityFilter._CSRF));
     }
 }
