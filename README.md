@@ -222,8 +222,8 @@ password: changeme
 `admin` has **Full Access** (manages users, keys, and terminals on every system), and its
 default password is public, so deal with it before adding any systems:
 
-1. **Change the password right away** under **Settings → Change Password**. Bastillion
-   shows a warning until you do.
+1. **Change the password on first login.** Bastillion requires it: until the default
+   password is changed, the password page is the only page that account can open.
 2. **Require two-factor** for every local and LDAP login with `oneTimePassword=required`
    (see [Configuration](#configuration)), and enroll `admin` on the next login.
 3. **With LDAP or SAML SSO, delete `admin` once a directory user has Full Access.** Sign in

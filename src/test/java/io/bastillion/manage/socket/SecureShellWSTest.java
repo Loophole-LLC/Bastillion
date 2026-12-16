@@ -187,6 +187,17 @@ class SecureShellWSTest {
     }
 
     @Test
+    void rejectsConnectionFromASessionStillOnTheDefaultPassword() throws Exception {
+        HttpSession httpSession = authenticate();
+        when(httpSession.getAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED)).thenReturn(Boolean.TRUE);
+        jakarta.websocket.Session wsSession = mock(jakarta.websocket.Session.class);
+
+        ws.onOpen(wsSession, null);
+
+        assertEquals(CloseReason.CloseCodes.VIOLATED_POLICY, closeCodeFrom(wsSession));
+    }
+
+    @Test
     void rejectsConnectionWhenSessionHasTimedOut() throws Exception {
         HttpSession httpSession = mock(HttpSession.class);
         when(httpSession.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("token123"));

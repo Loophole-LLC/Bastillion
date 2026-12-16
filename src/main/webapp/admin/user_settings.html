@@ -23,7 +23,7 @@
 
     <div th:replace="~{_res/inc/errors}"></div>
 
-    <div class="settings-warning" th:if="${param.defaultPassword != null}">
+    <div class="settings-warning" th:if="${param.defaultPassword != null or session.passwordChangeRequired != null}">
         <strong>You are signed in with the default password.</strong>
         Set a new password below before using Bastillion.
     </div>

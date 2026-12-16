@@ -6,6 +6,7 @@
 package io.bastillion.manage.control;
 
 import io.bastillion.common.util.AuthUtil;
+import io.bastillion.manage.db.AuthDB;
 import io.bastillion.manage.db.SystemDB;
 import io.bastillion.manage.db.UserThemeDB;
 import io.bastillion.manage.model.Auth;
@@ -21,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
 
+import static io.bastillion.common.util.AuthTestSupport.encryptedAttribute;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -28,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -124,6 +128,86 @@ class UserSettingsKtrlTest {
         ktrl.validatePasswordSubmit();
 
         assertFalse(ktrl.hasErrors());
+    }
+
+    // --- a session signed in with the default password (AuthUtil.PASSWORD_CHANGE_REQUIRED) ---
+
+    private UserSettingsKtrl passwordChangeController(String newPassword) throws Exception {
+        UserSettingsKtrl ktrl = new UserSettingsKtrl(request, response);
+        Auth auth = new Auth();
+        auth.setPrevPassword(AuthUtil.DEFAULT_PASSWORD);
+        auth.setPassword(newPassword);
+        auth.setPasswordConfirm(newPassword);
+        set(ktrl, "auth", auth);
+        when(request.getSession()).thenReturn(session);
+        return ktrl;
+    }
+
+    @Test
+    void changingTheDefaultPasswordLiftsTheRestrictionAndContinuesToOtpEnrollment() throws Exception {
+        UserSettingsKtrl ktrl = passwordChangeController("newPassword1!");
+        when(session.getAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED)).thenReturn(Boolean.TRUE);
+
+        when(session.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("tok-123"));
+        when(session.getAttribute(AuthUtil.USER_ID)).thenReturn(encryptedAttribute("1"));
+
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.updatePassword(any(Auth.class))).thenReturn(true);
+            authDB.when(() -> AuthDB.getSharedSecret(1L)).thenReturn(null);
+
+            // oneTimePassword=optional in the bundled config, so a user with no OTP secret
+            // goes on to enrollment, which the default-password page had been put in front of
+            assertEquals("redirect:/admin/viewOTP.ktrl", ktrl.passwordSubmit());
+        }
+        verify(session).removeAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED);
+    }
+
+    @Test
+    void changingTheDefaultPasswordGoesToTheMenuWhenAlreadyEnrolledInOtp() throws Exception {
+        UserSettingsKtrl ktrl = passwordChangeController("newPassword1!");
+        when(session.getAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED)).thenReturn(Boolean.TRUE);
+
+        when(session.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("tok-123"));
+        when(session.getAttribute(AuthUtil.USER_ID)).thenReturn(encryptedAttribute("1"));
+
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.updatePassword(any(Auth.class))).thenReturn(true);
+            authDB.when(() -> AuthDB.getSharedSecret(1L)).thenReturn("JBSWY3DPEHPK3PXP");
+
+            assertEquals("redirect:/admin/menu.html", ktrl.passwordSubmit());
+        }
+        verify(session).removeAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED);
+    }
+
+    @Test
+    void anOrdinaryPasswordChangeDoesNotDetourToOtpEnrollment() throws Exception {
+        UserSettingsKtrl ktrl = passwordChangeController("newPassword1!");
+
+        when(session.getAttribute(AuthUtil.AUTH_TOKEN)).thenReturn(encryptedAttribute("tok-123"));
+
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.updatePassword(any(Auth.class))).thenReturn(true);
+
+            assertEquals("redirect:/admin/menu.html", ktrl.passwordSubmit());
+            authDB.verify(() -> AuthDB.getSharedSecret(any()), never());
+        }
+        verify(session, never()).removeAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED);
+    }
+
+    @Test
+    void theDefaultPasswordIsNeverAcceptedAsTheNewPassword() throws Exception {
+        UserSettingsKtrl ktrl = new UserSettingsKtrl(request, response);
+        Auth auth = new Auth();
+        auth.setPrevPassword(AuthUtil.DEFAULT_PASSWORD);
+        auth.setPassword(AuthUtil.DEFAULT_PASSWORD);
+        auth.setPasswordConfirm(AuthUtil.DEFAULT_PASSWORD);
+        set(ktrl, "auth", auth);
+
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            assertEquals("/admin/user_settings.html", ktrl.passwordSubmit());
+            assertTrue(ktrl.hasErrors());
+            authDB.verify(() -> AuthDB.updatePassword(any()), never());
+        }
     }
 
     // --- importAppKeySubmit replaces the application SSH keypair for every managed system ---

@@ -93,7 +93,10 @@ public class SecureShellWS {
      */
     private boolean isAuthenticated() {
         try {
-            return AuthUtil.authenticatedUserType(httpSession) != null;
+            // A session still on the default password is held to the password-change page by
+            // AuthFilter; refuse it here too, since that filter never sees this endpoint.
+            return AuthUtil.authenticatedUserType(httpSession) != null
+                    && !AuthUtil.isPasswordChangeRequired(httpSession);
         } catch (IllegalStateException ex) {
             return false;
         } catch (GeneralSecurityException | SQLException | java.text.ParseException ex) {

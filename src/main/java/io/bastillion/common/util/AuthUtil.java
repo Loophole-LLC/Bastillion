@@ -30,6 +30,9 @@ public class AuthUtil {
     public static final String USERNAME = "username";
     public static final String AUTH_TOKEN = "authToken";
     public static final String TIMEOUT = "timeout";
+    public static final String PASSWORD_CHANGE_REQUIRED = "passwordChangeRequired";
+    // Password a fresh install gives the admin account (see DBInitServlet.insertDefaultAdmin)
+    public static final String DEFAULT_PASSWORD = "changeme";
     private static final String TIMEOUT_FORMAT = "MMddyyyyHHmmss";
 
     // Longest possible IPv6 literal with an embedded IPv4 part and a zone id, comfortably.
@@ -83,6 +86,30 @@ public class AuthUtil {
     public static String getAuthType(HttpSession session) {
         String authType = (String) session.getAttribute("authType");
         return authType;
+    }
+
+    /**
+     * Marks this session as signed in with the default password. Until the password is
+     * changed, AuthFilter admits it to the password-change page only, and the terminal
+     * WebSocket refuses it, whichever way the login went (straight in, or to OTP enrollment).
+     *
+     * @param session  http session
+     * @param required true to require a password change, false once it has been made
+     */
+    public static void setPasswordChangeRequired(HttpSession session, boolean required) {
+        if (required) {
+            session.setAttribute(PASSWORD_CHANGE_REQUIRED, Boolean.TRUE);
+        } else {
+            session.removeAttribute(PASSWORD_CHANGE_REQUIRED);
+        }
+    }
+
+    /**
+     * @param session http session
+     * @return true if this session signed in with the default password and has not changed it
+     */
+    public static boolean isPasswordChangeRequired(HttpSession session) {
+        return session != null && Boolean.TRUE.equals(session.getAttribute(PASSWORD_CHANGE_REQUIRED));
     }
 
     /**

@@ -274,6 +274,33 @@ class LoginKtrlTest {
             String view = ktrl.loginSubmit();
 
             assertEquals("redirect:/admin/userSettings.ktrl?defaultPassword=true", view);
+            verify(session).setAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED, Boolean.TRUE);
+        }
+    }
+
+    /**
+     * With oneTimePassword=optional (the default), a first login has no OTP secret yet and
+     * goes to enrollment - the branch that used to skip the default-password check entirely.
+     */
+    @Test
+    void defaultPasswordOnTheOtpEnrollmentBranchIsStillForcedToChangeIt() throws Exception {
+        LoginKtrl ktrl = newController();
+        Auth auth = new Auth();
+        auth.setUsername("admin");
+        auth.setPassword("changeme");
+        setAuth(ktrl, auth);
+
+        User user = managerWithProfile();
+
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.login(auth)).thenReturn("tok-123");
+            authDB.when(() -> AuthDB.getUserByAuthToken("tok-123")).thenReturn(user);
+            authDB.when(() -> AuthDB.getSharedSecret(1L)).thenReturn(null);
+
+            String view = ktrl.loginSubmit();
+
+            assertEquals("redirect:/admin/userSettings.ktrl?defaultPassword=true", view);
+            verify(session).setAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED, Boolean.TRUE);
         }
     }
 

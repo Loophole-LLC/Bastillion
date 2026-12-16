@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -145,12 +146,27 @@ public class UserSettingsKtrl extends BaseKontroller {
         } else if (!PasswordUtil.isValid(auth.getPassword())) {
             addError(PasswordUtil.PASSWORD_REQ_ERROR_MSG);
 
+        } else if (AuthUtil.DEFAULT_PASSWORD.equals(auth.getPassword())) {
+            // The default complexity rule already refuses it; this holds if an operator
+            // loosens passwordComplexityRegEx.
+            addError("The new password must not be the default password");
+
         } else {
             try {
-                auth.setAuthToken(AuthUtil.getAuthToken(getRequest().getSession()));
+                HttpSession session = getRequest().getSession();
+                auth.setAuthToken(AuthUtil.getAuthToken(session));
 
                 if (AuthDB.updatePassword(auth)) {
                     retVal = "redirect:/admin/menu.html";
+                    if (AuthUtil.isPasswordChangeRequired(session)) {
+                        AuthUtil.setPasswordChangeRequired(session, false);
+                        // A first login that should have gone to OTP enrollment was sent here
+                        // first; carry on to enrollment now the password is changed.
+                        if (LoginKtrl.otpEnabled
+                                && StringUtils.isEmpty(AuthDB.getSharedSecret(AuthUtil.getUserId(session)))) {
+                            retVal = "redirect:/admin/viewOTP.ktrl";
+                        }
+                    }
                 } else {
                     addError("Current password is invalid");
                 }
