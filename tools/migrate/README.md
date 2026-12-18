@@ -37,9 +37,11 @@ process/keystore context:
   automatically, whenever the jar is missing.
 - The **new** instance's database must already exist - i.e. start this Bastillion once against
   the config dir you intend to migrate into, let it finish booting (creates schema,
-  `bastillion.jceks`, and a default `admin`/`changeme` user), then stop it (Ctrl+C). The import
+  `bastillion.jceks`, and an `admin` user with a generated password), then stop it (Ctrl+C). The import
   tool intentionally does not create schema itself, to avoid drifting out of sync with
   `DBInitServlet`'s DDL - it only replaces data in an already-initialized DB.
+- The import replaces that `admin` user, so the generated password is never used: delete
+  `initialAdminPassword` from the new config dir afterwards.
 
 ## Finding your old (v4) config directory
 

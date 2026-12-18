@@ -22,7 +22,7 @@ import java.util.Map;
  *
  * This is a full replace, not a merge: it deletes all rows from all 12 Bastillion tables in
  * the target database before inserting the migrated rows (so the freshly-bootstrapped default
- * "admin"/"changeme" user is removed). To confirm that's intended, the caller must pass the
+ * "admin" user is removed). To confirm that's intended, the caller must pass the
  * literal flag --yes-replace-all-data.
  *
  * The target database must already exist and have its schema created (i.e. the new Bastillion

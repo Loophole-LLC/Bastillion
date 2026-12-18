@@ -7,6 +7,7 @@ package io.bastillion.common.db;
 
 import com.jcraft.jsch.JSchException;
 import io.bastillion.common.util.AppConfig;
+import io.bastillion.common.util.AuthUtil;
 import io.bastillion.manage.db.CertAuthorityDB;
 import io.bastillion.manage.db.PrivateKeyDB;
 import io.bastillion.manage.model.ApplicationKey;
@@ -17,6 +18,7 @@ import io.bastillion.manage.util.EncryptionUtil;
 import io.bastillion.manage.util.ExternalAuthUtil;
 import io.bastillion.manage.util.RefreshAuthKeyUtil;
 import io.bastillion.manage.util.KeyManagement;
+import io.bastillion.manage.util.PasswordUtil;
 import io.bastillion.manage.util.SSHUtil;
 import io.bastillion.manage.util.SshCertificateAuth;
 import org.apache.commons.configuration2.ex.ConfigurationException;
@@ -32,6 +34,14 @@ import jakarta.servlet.annotation.WebServlet;
 import java.io.File;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -68,12 +78,25 @@ public class DBInitServlet extends jakarta.servlet.http.HttpServlet {
             try (Connection connection = DBUtils.getConn()) {
                 boolean freshInstall = isFreshInstall(connection);
 
+                // Settled before the schema exists: if the override is invalid, or the file
+                // can't be written, startup stops here and the next start is still a fresh
+                // install, rather than leaving a database with no admin anyone can sign in as.
+                InitialPassword initialPassword = null;
+                if (freshInstall) {
+                    initialPassword = chooseInitialPassword(AppConfig.getProperty(ADMIN_INITIAL_PASSWORD),
+                            AuthUtil.instanceIdPassword());
+                    if (initialPassword.source() == InitialPassword.Source.GENERATED) {
+                        writeInitialPasswordFile(AuthUtil.initialPasswordFile(), initialPassword.password());
+                    }
+                }
+
                 //create or upgrade the schema - see SchemaMigrations
                 SchemaMigrations.migrate(connection);
 
                 if (freshInstall) {
                     resetSSHKey = true;
-                    insertDefaultAdmin(connection);
+                    insertDefaultAdmin(connection, initialPassword.password());
+                    announceInitialPassword(initialPassword);
                 }
 
                 generateUserCertAuthority();
@@ -89,7 +112,7 @@ public class DBInitServlet extends jakarta.servlet.http.HttpServlet {
                 SSHUtil.deletePvtGenSSHKey();
             }
 
-        } catch (SQLException | ConfigurationException | InterruptedException | IOException | GeneralSecurityException | JSchException ex) {
+        } catch (SQLException | ConfigurationException | InterruptedException | IOException | GeneralSecurityException | JSchException | IllegalStateException ex) {
             log.error(ex.toString(), ex);
             throw new ServletException(ex.toString(), ex);
         }
@@ -149,24 +172,126 @@ public class DBInitServlet extends jakarta.servlet.http.HttpServlet {
         }
     }
 
-    /**
-     * Creates the admin account a fresh install starts with: password "changeme", or the EC2
-     * instance id when running from the Bastillion AMI.
-     */
-    private static void insertDefaultAdmin(Connection connection)
-            throws SQLException, IOException, GeneralSecurityException {
-        //if exists readfile to set default password
-        String salt = EncryptionUtil.generateSalt();
-        String defaultPassword = EncryptionUtil.hashV2("changeme", salt);
+    // Property (or ADMIN_INITIAL_PASSWORD environment variable) that sets admin's first
+    // password instead of a generated one; read on a fresh install only
+    static final String ADMIN_INITIAL_PASSWORD = "adminInitialPassword";
 
-        //set password if running in EC2
-        File file = new File("/opt/bastillion/instance_id");
-        if (file.exists()) {
-            String str = FileUtils.readFileToString(file, "UTF-8");
-            if (StringUtils.isNotEmpty(str)) {
-                defaultPassword = EncryptionUtil.hashV2(str.trim(), salt);
+    static final int GENERATED_PASSWORD_LENGTH = 20;
+    // No look-alikes (0/O, 1/l/I) and no quotes, backslash, $ or backtick, so it survives
+    // being copied from a terminal and pasted into a shell or a form
+    private static final String UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final String LOWER = "abcdefghijkmnopqrstuvwxyz";
+    private static final String DIGITS = "23456789";
+    private static final String SPECIAL = "!@#%^&*-_=+";
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /**
+     * admin's first password and where it came from.
+     */
+    record InitialPassword(String password, Source source) {
+        enum Source { OVERRIDE, INSTANCE_ID, GENERATED }
+    }
+
+    /**
+     * Picks admin's first password: the operator's adminInitialPassword if set, else the EC2
+     * instance id on the Bastillion AMI, else a random one. There is no fixed default: a
+     * well-known password let whoever reached a new install first sign in as Full Access.
+     *
+     * @throws IllegalStateException if adminInitialPassword is set but not acceptable
+     */
+    static InitialPassword chooseInitialPassword(String override, String instanceId) {
+        if (StringUtils.isNotEmpty(override)) {
+            if (AuthUtil.isBootstrapPassword(override) || !PasswordUtil.isValid(override)) {
+                throw new IllegalStateException(ADMIN_INITIAL_PASSWORD + " (ADMIN_INITIAL_PASSWORD) is not an "
+                        + "acceptable password: it must meet passwordComplexityRegEx (" + PasswordUtil.PASSWORD_REQ_ERROR_MSG
+                        + ") and must not be a default password. Fix or unset it and start again.");
+            }
+            return new InitialPassword(override, InitialPassword.Source.OVERRIDE);
+        }
+        if (StringUtils.isNotEmpty(instanceId)) {
+            return new InitialPassword(instanceId, InitialPassword.Source.INSTANCE_ID);
+        }
+        return new InitialPassword(generatePassword(), InitialPassword.Source.GENERATED);
+    }
+
+    /**
+     * @return a random password with at least one character of each class, which meets the
+     * default passwordComplexityRegEx (and a stricter custom one, given a few tries)
+     */
+    static String generatePassword() {
+        String password = null;
+        for (int attempt = 0; attempt < 100; attempt++) {
+            List<Character> chars = new ArrayList<>();
+            String all = UPPER + LOWER + DIGITS + SPECIAL;
+            for (String set : new String[]{UPPER, LOWER, DIGITS, SPECIAL}) {
+                chars.add(set.charAt(RANDOM.nextInt(set.length())));
+            }
+            while (chars.size() < GENERATED_PASSWORD_LENGTH) {
+                chars.add(all.charAt(RANDOM.nextInt(all.length())));
+            }
+            Collections.shuffle(chars, RANDOM);
+            StringBuilder sb = new StringBuilder();
+            chars.forEach(sb::append);
+            password = sb.toString();
+            if (PasswordUtil.isValid(password)) {
+                return password;
             }
         }
+        // Only reachable with a custom passwordComplexityRegEx this alphabet can't meet. The
+        // password still signs in; the forced change then applies the custom rule.
+        log.warn("The generated admin password does not meet passwordComplexityRegEx; it must be changed on first login anyway");
+        return password;
+    }
+
+    /**
+     * Writes the generated password to CONFIG_DIR, readable by its owner only, for anyone who
+     * missed it on the console (a service, a container). Deleted once the password is changed.
+     */
+    static void writeInitialPasswordFile(File file, String password) throws IOException {
+        Path path = file.toPath();
+        Files.deleteIfExists(path);
+        try {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } catch (UnsupportedOperationException ex) {
+            // Not a POSIX file system (Windows): the file inherits the config directory's ACL
+            Files.createFile(path);
+        }
+        Files.writeString(path, password + System.lineSeparator(), StandardCharsets.UTF_8);
+    }
+
+    private static void announceInitialPassword(InitialPassword initialPassword) {
+        switch (initialPassword.source()) {
+            // Console, like the other first-start messages: the log's root level is warn
+            case OVERRIDE -> System.out.println("Created the admin account with the password set by "
+                    + ADMIN_INITIAL_PASSWORD + " (ADMIN_INITIAL_PASSWORD)");
+            case INSTANCE_ID -> System.out.println("Created the admin account with the EC2 instance id as its password;"
+                    + " it must be changed on first login");
+            case GENERATED -> {
+                File file = AuthUtil.initialPasswordFile();
+                // Printed to the console only, never through the logger, so no log file
+                // appender ever keeps it; the file is there for anyone who missed it
+                System.out.println();
+                System.out.println("*************************************************************");
+                System.out.println("  Bastillion admin account created");
+                System.out.println();
+                System.out.println("  username: admin");
+                System.out.println("  password: " + initialPassword.password());
+                System.out.println();
+                System.out.println("  Also saved to " + file.getAbsolutePath());
+                System.out.println("  You must change it on first login; the file is then deleted.");
+                System.out.println("*************************************************************");
+                System.out.println();
+            }
+        }
+    }
+
+    /**
+     * Creates the admin account a fresh install starts with.
+     */
+    private static void insertDefaultAdmin(Connection connection, String password)
+            throws SQLException, GeneralSecurityException {
+        String salt = EncryptionUtil.generateSalt();
+        String defaultPassword = EncryptionUtil.hashV2(password, salt);
 
         //insert default admin user
         try (PreparedStatement pStmt = connection.prepareStatement("insert into users (username, password, user_type, salt) values(?,?,?,?)")) {

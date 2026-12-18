@@ -211,19 +211,33 @@ java -jar bastillion-<version>.jar
 Access in browser: `https://<server-ip>:8443` — see [TLS / HTTPS](#tls--https) below for the
 self-signed certificate Bastillion generates on first run.
 
-Default credentials:
+Sign in as `admin`. There is no default password: on its first start Bastillion generates
+a random one and prints it to the console:
 ```
-username: admin
-password: changeme
+*************************************************************
+  Bastillion admin account created
+
+  username: admin
+  password: <generated>
+
+  Also saved to <config dir>/initialAdminPassword
+  You must change it on first login; the file is then deleted.
+*************************************************************
 ```
+Missed it (a service, a container)? Read it from `initialAdminPassword` in the config
+directory, which only its owner can read. To choose the password yourself, for example in an
+automated deployment, set the environment variable `ADMIN_INITIAL_PASSWORD` before the first
+start; it must meet the password complexity rule, and it is not forced to change. On the
+Bastillion AMI the first password is the EC2 instance id.
 
 ### Lock down the default admin account
 
-`admin` has **Full Access** (manages users, keys, and terminals on every system), and its
-default password is public, so deal with it before adding any systems:
+`admin` has **Full Access** (manages users, keys, and terminals on every system), so deal
+with it before adding any systems:
 
-1. **Change the password on first login.** Bastillion requires it: until the default
-   password is changed, the password page is the only page that account can open.
+1. **Change the password on first login.** Bastillion requires it for a generated password,
+   the AMI's instance id, and `changeme` on installs from before 6.0.6: until it is changed,
+   the password page is the only page that account can open.
 2. **Require two-factor** for every local and LDAP login with `oneTimePassword=required`
    (see [Configuration](#configuration)), and enroll `admin` on the next login.
 3. **With LDAP or SAML SSO, delete `admin` once a directory user has Full Access.** Sign in

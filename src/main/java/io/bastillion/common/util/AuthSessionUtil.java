@@ -83,6 +83,18 @@ public class AuthSessionUtil {
             return new Result(Status.EXPIRED, user);
         }
 
+        // New session id before it becomes authenticated: a session id known before login
+        // (fixed by an attacker, or the one the login form was served on) must not become an
+        // authenticated one. It also means no other request can reach this session until the
+        // response carries the new id, so LoginKtrl's password-change and OTP-enrollment
+        // flags are in place before anything can use the session.
+        request.getSession(true);
+        request.changeSessionId();
+        // Drop restrictions left by an earlier login on this session; the caller sets them
+        // again for this one.
+        AuthUtil.setPasswordChangeRequired(request.getSession(), false);
+        AuthUtil.setOtpEnrollmentRequired(request.getSession(), false);
+
         AuthUtil.setAuthToken(request.getSession(), authToken);
         AuthUtil.setUserId(request.getSession(), user.getId());
         AuthUtil.setAuthType(request.getSession(), user.getAuthType());

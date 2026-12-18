@@ -146,7 +146,7 @@ public class UserSettingsKtrl extends BaseKontroller {
         } else if (!PasswordUtil.isValid(auth.getPassword())) {
             addError(PasswordUtil.PASSWORD_REQ_ERROR_MSG);
 
-        } else if (AuthUtil.DEFAULT_PASSWORD.equals(auth.getPassword())) {
+        } else if (AuthUtil.isBootstrapPassword(auth.getPassword())) {
             // The default complexity rule already refuses it; this holds if an operator
             // loosens passwordComplexityRegEx.
             addError("The new password must not be the default password");
@@ -158,6 +158,8 @@ public class UserSettingsKtrl extends BaseKontroller {
 
                 if (AuthDB.updatePassword(auth)) {
                     retVal = "redirect:/admin/menu.html";
+                    // The generated first password is no longer in use: don't leave it on disk
+                    AuthUtil.clearInitialPasswordFile(auth.getPrevPassword());
                     if (AuthUtil.isPasswordChangeRequired(session)) {
                         AuthUtil.setPasswordChangeRequired(session, false);
                         // A first login that should have gone to OTP enrollment was sent here

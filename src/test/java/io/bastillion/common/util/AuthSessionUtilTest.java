@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -202,6 +204,35 @@ class AuthSessionUtilTest {
 
             assertEquals(user, result.user());
             authDB.verify(() -> AuthDB.updateLastLogin(user));
+        }
+    }
+
+    @Test
+    void successRotatesSessionIdAndClearsStaleFlagsBeforeAuthenticating() throws Exception {
+        stubSession();
+        User user = managerWithProfile();
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.getUserByAuthToken("tok")).thenReturn(user);
+
+            AuthSessionUtil.establishSession(request, response, "tok", null, true);
+
+            InOrder order = inOrder(request, session);
+            order.verify(request).changeSessionId();
+            order.verify(session).removeAttribute(AuthUtil.PASSWORD_CHANGE_REQUIRED);
+            order.verify(session).removeAttribute(AuthUtil.OTP_ENROLLMENT_REQUIRED);
+            order.verify(session).setAttribute(eq(AuthUtil.AUTH_TOKEN), any());
+        }
+    }
+
+    @Test
+    void failedLoginKeepsTheSessionId() throws Exception {
+        stubSession();
+        try (MockedStatic<AuthDB> authDB = mockStatic(AuthDB.class)) {
+            authDB.when(() -> AuthDB.getUserByAuthToken("tok")).thenReturn(null);
+
+            AuthSessionUtil.establishSession(request, response, "tok", null, false);
+
+            verify(request, never()).changeSessionId();
         }
     }
 }

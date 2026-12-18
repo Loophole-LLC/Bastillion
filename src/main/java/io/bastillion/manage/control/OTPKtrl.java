@@ -19,6 +19,7 @@ import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
 import loophole.mvc.base.BaseKontroller;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,8 +49,15 @@ public class OTPKtrl extends BaseKontroller {
 
     @Model(name = "qrImage", params = {"qrImage"})
     String qrImage;
-    @Model(name = "sharedSecret", params = {"sharedSecret"})
+    // Output only: the secret the server generated, shown as the manual setup key. Enrollment
+    // saves the copy kept in the session, never a secret the request supplies.
+    @Model(name = "sharedSecret")
     String sharedSecret;
+    // A code from the authenticator, proving it holds the secret before it is saved
+    @Model(name = "otpCode", params = {"otpCode"})
+    String otpCode;
+
+    static final String OTP_CODE_ERROR = "That code doesn't match. Check that the authenticator added the key shown and that its clock is right, then enter a new code.";
 
     public OTPKtrl(HttpServletRequest request, HttpServletResponse response) {
         super(request, response);
@@ -58,11 +66,15 @@ public class OTPKtrl extends BaseKontroller {
     @Kontrol(path = "/admin/viewOTP", method = MethodType.GET)
     public String viewOTP() throws ServletException {
 
-        sharedSecret = OTPUtil.generateSecret();
-
         try {
+            // Enrollment is for a user without a secret: a Manager resetting it is the way to
+            // change one, so an enrolled user's session can't swap in a new authenticator.
+            if (isEnrolled()) {
+                return "redirect:/admin/menu.html";
+            }
+            sharedSecret = OTPUtil.generateSecret();
             AuthUtil.setOTPSecret(getRequest().getSession(), sharedSecret);
-        } catch (GeneralSecurityException ex) {
+        } catch (SQLException | GeneralSecurityException ex) {
             log.error(ex.toString(), ex);
             throw new ServletException(ex.toString(), ex);
         }
@@ -76,7 +88,24 @@ public class OTPKtrl extends BaseKontroller {
     public String otpSubmit() throws ServletException {
 
         try {
-            AuthDB.updateSharedSecret(sharedSecret, AuthUtil.getAuthToken(getRequest().getSession()));
+            if (isEnrolled()) {
+                return "redirect:/admin/menu.html";
+            }
+            // The secret viewOTP generated and kept in the session. The form used to post it
+            // back as a hidden field and that value was saved, so a request could enroll any
+            // secret it liked, or one the user's authenticator never received.
+            String secret = AuthUtil.getOTPSecret(getRequest().getSession());
+            if (secret == null) {
+                return "redirect:/admin/viewOTP.ktrl";
+            }
+            if (!codeMatches(secret, otpCode)) {
+                addError(OTP_CODE_ERROR);
+                sharedSecret = secret;
+                qrImage = new Date().getTime() + ".png";
+                return "/admin/two-factor_otp.html";
+            }
+            AuthDB.updateSharedSecret(secret, AuthUtil.getAuthToken(getRequest().getSession()));
+            AuthUtil.setOTPSecret(getRequest().getSession(), null);
         } catch (SQLException | GeneralSecurityException ex) {
             log.error(ex.toString(), ex);
             throw new ServletException(ex.toString(), ex);
@@ -89,6 +118,17 @@ public class OTPKtrl extends BaseKontroller {
 
     }
 
+    private boolean isEnrolled() throws SQLException, GeneralSecurityException {
+        return StringUtils.isNotEmpty(AuthDB.getSharedSecret(AuthUtil.getUserId(getRequest().getSession())));
+    }
+
+    private static boolean codeMatches(String secret, String code) {
+        if (code == null || !code.trim().matches("\\d{6}")) {
+            return false;
+        }
+        return OTPUtil.verifyToken(secret, Long.parseLong(code.trim()));
+    }
+
 
     @Kontrol(path = "/admin/qrImage", method = MethodType.GET)
     public String qrImage() throws ServletException {
@@ -97,9 +137,13 @@ public class OTPKtrl extends BaseKontroller {
         String secret;
         try {
             username = UserDB.getUser(AuthUtil.getUserId(getRequest().getSession())).getUsername();
+            // Left in the session: otpSubmit checks the code against it and clears it
             secret = AuthUtil.getOTPSecret(getRequest().getSession());
-            AuthUtil.setOTPSecret(getRequest().getSession(), null);
-        } catch (SQLException | GeneralSecurityException ex) {
+            if (secret == null) {
+                getResponse().sendError(HttpServletResponse.SC_NOT_FOUND);
+                return null;
+            }
+        } catch (SQLException | GeneralSecurityException | IOException ex) {
             log.error(ex.toString(), ex);
             throw new ServletException(ex.toString(), ex);
         }

@@ -24,7 +24,8 @@
 </div>
 <main class="container otp-setup">
     <h1>Set up two-factor authentication</h1>
-    <p>Scan this code with your authenticator app, then enable two-factor authentication.</p>
+    <p>Scan this code with your authenticator app, then enter the code it shows to enable two-factor authentication.</p>
+    <div th:replace="~{_res/inc/errors}"></div>
     <section class="otp-panel" aria-label="Authenticator setup">
         <div class="otp-code">
             <img th:src="'qrImage.ktrl?qrImage=' + ${qrImage} + '&amp;_csrf=' + ${session._csrf}"
@@ -35,7 +36,7 @@
             <ol>
                 <li>Open your authenticator app and add an account.</li>
                 <li>Scan the QR code or enter the setup key.</li>
-                <li>Enable two-factor authentication below.</li>
+                <li>Enter the code the app shows and enable two-factor authentication.</li>
             </ol>
             <details class="otp-manual">
                 <summary>Enter setup key manually</summary>
@@ -45,7 +46,9 @@
         </div>
         <form class="otp-actions" th:action="@{/admin/otpSubmit.ktrl}" method="post">
             <input type="hidden" name="_csrf" th:value="${session._csrf}">
-            <input type="hidden" name="sharedSecret" th:value="${sharedSecret}">
+            <label class="form-label" for="otp-code">Authenticator code</label>
+            <input type="text" id="otp-code" name="otpCode" autocomplete="one-time-code" inputmode="numeric"
+                   pattern="[0-9]{6}" maxlength="6" required class="form-control">
             <a th:if="${!@io.bastillion.manage.control.OTPKtrl@requireOTP}"
                th:href="'menu.html?_csrf=' + ${session._csrf}" class="btn btn-outline-secondary">Skip for now</a>
             <button type="submit" class="btn btn-secondary">Enable two-factor authentication</button>

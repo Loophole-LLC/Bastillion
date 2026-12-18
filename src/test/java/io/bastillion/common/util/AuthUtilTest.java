@@ -9,14 +9,19 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -135,5 +140,54 @@ class AuthUtilTest {
         when(request.getRemoteAddr()).thenReturn("203.0.113.5");
 
         assertEquals("203.0.113.5", AuthUtil.getClientIPAddress(request));
+    }
+
+    @Test
+    void defaultPasswordIsABootstrapPassword() {
+        // /opt/bastillion/instance_id is absent on a build machine, so this is the
+        // non-AMI case; the default is caught regardless of where the install runs
+        assertTrue(AuthUtil.isBootstrapPassword(AuthUtil.DEFAULT_PASSWORD));
+        assertFalse(AuthUtil.isBootstrapPassword("Changeme"));
+        assertFalse(AuthUtil.isBootstrapPassword("something-else-1A!"));
+        assertFalse(AuthUtil.isBootstrapPassword(null));
+    }
+
+    @Test
+    void generatedAndInstanceIdPasswordsAreBootstrapPasswords(@TempDir Path dir) throws Exception {
+        File generated = dir.resolve("initialAdminPassword").toFile();
+        File instanceId = dir.resolve("instance_id").toFile();
+        Files.writeString(generated.toPath(), "Gen-Pass-123\n");
+        Files.writeString(instanceId.toPath(), "i-0abc123\n");
+
+        assertTrue(AuthUtil.isBootstrapPassword("Gen-Pass-123", generated, instanceId));
+        assertTrue(AuthUtil.isBootstrapPassword("i-0abc123", generated, instanceId));
+        assertTrue(AuthUtil.isBootstrapPassword(AuthUtil.DEFAULT_PASSWORD, generated, instanceId));
+        assertFalse(AuthUtil.isBootstrapPassword("Other-Pass-123", generated, instanceId));
+        assertFalse(AuthUtil.isBootstrapPassword("", generated, instanceId));
+    }
+
+    @Test
+    void missingOrEmptyFilesMatchNothing(@TempDir Path dir) throws Exception {
+        File empty = dir.resolve("initialAdminPassword").toFile();
+        Files.writeString(empty.toPath(), "  \n");
+        File missing = dir.resolve("instance_id").toFile();
+
+        assertFalse(AuthUtil.isBootstrapPassword("", empty, missing));
+        assertFalse(AuthUtil.isBootstrapPassword("  ", empty, missing));
+        assertFalse(AuthUtil.isBootstrapPassword("Some-Pass-123", empty, missing));
+    }
+
+    @Test
+    void initialPasswordFileIsDeletedOnlyWhenThatPasswordIsChanged(@TempDir Path dir) throws Exception {
+        File file = dir.resolve("initialAdminPassword").toFile();
+        Files.writeString(file.toPath(), "Gen-Pass-123\n");
+
+        AuthUtil.clearInitialPasswordFile("Other-Pass-123", file);
+        assertTrue(file.exists());
+        AuthUtil.clearInitialPasswordFile(null, file);
+        assertTrue(file.exists());
+
+        AuthUtil.clearInitialPasswordFile("Gen-Pass-123", file);
+        assertFalse(file.exists());
     }
 }

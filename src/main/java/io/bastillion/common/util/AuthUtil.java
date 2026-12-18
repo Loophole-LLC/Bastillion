@@ -8,9 +8,16 @@ package io.bastillion.common.util;
 import io.bastillion.manage.db.AuthDB;
 import io.bastillion.manage.util.EncryptionUtil;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.apache.commons.io.FileUtils;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 import java.text.ParseException;
@@ -25,6 +32,8 @@ import java.util.regex.Pattern;
  */
 public class AuthUtil {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthUtil.class);
+
     public static final String SESSION_ID = "sessionId";
     public static final String USER_ID = "userId";
     public static final String USERNAME = "username";
@@ -32,8 +41,14 @@ public class AuthUtil {
     public static final String TIMEOUT = "timeout";
     public static final String PASSWORD_CHANGE_REQUIRED = "passwordChangeRequired";
     public static final String OTP_ENROLLMENT_REQUIRED = "otpEnrollmentRequired";
-    // Password a fresh install gives the admin account (see DBInitServlet.insertDefaultAdmin)
+    // Password a fresh install gave the admin account before 6.0.6. Still recognized, so an
+    // older install that never changed it is held to the password page.
     public static final String DEFAULT_PASSWORD = "changeme";
+    // On the Bastillion AMI the admin account starts with the EC2 instance id from this file
+    public static final String INSTANCE_ID_FILE = "/opt/bastillion/instance_id";
+    // Elsewhere a fresh install generates a random admin password and writes it to this file
+    // in CONFIG_DIR (see DBInitServlet); it is deleted once that password is changed
+    public static final String INITIAL_PASSWORD_FILE = "initialAdminPassword";
     private static final String TIMEOUT_FORMAT = "MMddyyyyHHmmss";
 
     // Longest possible IPv6 literal with an embedded IPv4 part and a zone id, comfortably.
@@ -87,6 +102,69 @@ public class AuthUtil {
     public static String getAuthType(HttpSession session) {
         String authType = (String) session.getAttribute("authType");
         return authType;
+    }
+
+    /**
+     * @return the EC2 instance id the Bastillion AMI provides as admin's first password, or
+     * null when not running from the AMI
+     */
+    public static String instanceIdPassword() {
+        return readTrimmed(new File(INSTANCE_ID_FILE));
+    }
+
+    /**
+     * @return the file holding the random admin password a fresh install generated
+     */
+    public static File initialPasswordFile() {
+        return new File(AppConfig.CONFIG_DIR, INITIAL_PASSWORD_FILE);
+    }
+
+    /**
+     * @param password plaintext password
+     * @return true if it is a password an install starts with, which must be changed on first
+     * use: the random one a fresh install generated, the AMI's instance id, or
+     * {@link #DEFAULT_PASSWORD} from installs before 6.0.6. A password set through
+     * adminInitialPassword is the operator's own and is not one of these.
+     */
+    public static boolean isBootstrapPassword(String password) {
+        return isBootstrapPassword(password, initialPasswordFile(), new File(INSTANCE_ID_FILE));
+    }
+
+    static boolean isBootstrapPassword(String password, File initialPasswordFile, File instanceIdFile) {
+        if (StringUtils.isEmpty(password)) {
+            return false;
+        }
+        return DEFAULT_PASSWORD.equals(password)
+                || password.equals(readTrimmed(initialPasswordFile))
+                || password.equals(readTrimmed(instanceIdFile));
+    }
+
+    /**
+     * Deletes the generated initial password file once that password has been changed, so
+     * it doesn't sit in CONFIG_DIR. Does nothing when oldPassword is some other password.
+     *
+     * @param oldPassword the password just replaced
+     */
+    public static void clearInitialPasswordFile(String oldPassword) {
+        clearInitialPasswordFile(oldPassword, initialPasswordFile());
+    }
+
+    static void clearInitialPasswordFile(String oldPassword, File file) {
+        if (StringUtils.isNotEmpty(oldPassword) && oldPassword.equals(readTrimmed(file)) && !file.delete()) {
+            log.warn("Could not delete {} - delete it by hand; the password in it is no longer in use", file);
+        }
+    }
+
+    private static String readTrimmed(File file) {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        try {
+            String value = FileUtils.readFileToString(file, StandardCharsets.UTF_8).trim();
+            return value.isEmpty() ? null : value;
+        } catch (IOException ex) {
+            return null;
+        }
     }
 
     /**
