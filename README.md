@@ -154,6 +154,7 @@ default (`deleteAuditLogAfter`), and recording can be switched off with
 - Full support for **Ed25519** (default) and **Ed448** SSH keys
 - **v4 migration tool** to bring over users, systems, keys, and audit logs from an existing v4 instance — imports straight into 6.x, with no interim 5.x install — see [`tools/migrate`](tools/migrate/README.md)
 - Hardened with a **CSRF filter** and app-wide **security headers**
+- **No default password** — a new install generates a random `admin` password that must be changed on first login, or takes yours from `ADMIN_INITIAL_PASSWORD` — see [First login](#first-login)
 
 ---
 
@@ -210,6 +211,8 @@ java -jar bastillion-<version>.jar
 
 Access in browser: `https://<server-ip>:8443` — see [TLS / HTTPS](#tls--https) below for the
 self-signed certificate Bastillion generates on first run.
+
+### First login
 
 Sign in as `admin`. There is no default password: on its first start Bastillion generates
 a random one and prints it to the console:
@@ -930,7 +933,7 @@ cd tools/migrate
 
 # 2. Start the new instance once against the config dir you're migrating into, then
 #    stop it (Ctrl+C) once it's finished booting - this creates the schema, jceks, and
-#    default admin user.
+#    admin user (with a generated password the import makes unused).
 cd ../..
 java -DCONFIG_DIR=/data/bastillion/ -jar target/bastillion-6.0.6.jar
 
@@ -938,8 +941,9 @@ java -DCONFIG_DIR=/data/bastillion/ -jar target/bastillion-6.0.6.jar
 cd tools/migrate
 ./migrate.sh import /data/bastillion/ ~/bastillion-export.json --yes-replace-all-data
 
-# 4. Delete the export file - it contains decrypted secrets
-rm ~/bastillion-export.json
+# 4. Delete the export file - it contains decrypted secrets - and the first-start
+#    password, which the import replaced
+rm ~/bastillion-export.json /data/bastillion/initialAdminPassword
 ```
 
 See **[tools/migrate/README.md](tools/migrate/README.md)** for the full details — finding

@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **`ADMIN_INITIAL_PASSWORD`** (`adminInitialPassword` in `BastillionConfig.properties`) sets the first admin password for an automated deployment. It must meet the password complexity rule, and it isn't forced to change. A value that doesn't meet the rule stops startup with an error before anything is created, so the next start is still a fresh install. See "Download and Run" in the README.
+- **`ADMIN_INITIAL_PASSWORD`** (`adminInitialPassword` in `BastillionConfig.properties`) sets the first admin password for an automated deployment. It must meet the password complexity rule, and it isn't forced to change. A value that doesn't meet the rule stops startup with an error before anything is created, so the next start is still a fresh install. See "First login" in the README.
 
 ### Changed
 
