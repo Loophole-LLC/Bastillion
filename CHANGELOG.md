@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.0.6]
+
+### Security
+
+- **High: the default `admin`/`changeme` login was never forced to change the password.** Every new install created `admin` with the published password `changeme`. Only a successful login was redirected to the password page, and only as a redirect, so the session could use every page anyway. With one-time passwords left at `optional` (the default), the first login went to OTP enrollment instead and skipped even that, with a full Manager session already in place. Anyone who reached the login page of an install whose password hadn't been changed got Full Access. A new install no longer has a known password: on first start Bastillion generates a random one, prints it once to the console and saves it to `initialAdminPassword` in the config directory, readable only by its owner. Any login with a first-start password (the generated one, the AMI's instance id, or `changeme` on installs from before 6.0.6) can open only the password page, and the terminal WebSocket refuses it, until the password is changed. It can't be changed back to one of those. The file is deleted once the password is changed. Found by Sean Thompson (@ev0x) and Luc Lecocq (@c3r3br4t3) of DXC Strikeforce (GHSA-746p-8j4h-w423).
+- **Moderate: removing a user from a profile didn't stop terminals they already had on its systems.** The profile check ran only when a system was queued. After a Manager removed an Administrator from a profile, or removed a system from one, the Administrator could still run commands on those systems: in a terminal opened before the change, by opening a new terminal on a system queued before the change, and by sending a stored script into the terminals they held, with no WebSocket at all. Access to a system is now checked each time it is used, against the database rather than the login session, so it also follows a deleted account or a change of user type. Systems the user can no longer reach are dropped from their queue before it is read, so they can't be opened by `createTerms`, `createSession` or Upload & Push. Open terminals on those systems are disconnected on the next terminal message, heartbeats included, and before a script is run or an upload pushed. Changing a profile's users or systems, deleting a profile, saving or deleting a user, and deleting a system disconnect the affected terminals in the same request. Each one is recorded in the SystemAudit log. Found by Sean Thompson (@ev0x) and Luc Lecocq (@c3r3br4t3) of DXC Strikeforce (GHSA-964w-44gh-2cjv).
+- **`oneTimePassword=required` is now enforced on users who haven't enrolled.** Such a user got a full session and was only redirected to the enrollment page, so they could skip it and use everything, on every login. Until enrollment is done, the session can open only the enrollment pages, and the terminal WebSocket refuses it.
+- **OTP enrollment checks a code before it saves the secret.** Enrollment saved whatever secret the browser posted back, unchecked, so a mistyped or tampered secret could be saved, and an enrolled user could replace theirs. The server now keeps the secret it generated and saves it only once a code from the authenticator matches it. An enrolled user who needs a new secret asks a Manager to reset it.
+- **Logging in gives the session a new ID.** The ID a browser had before logging in is no longer valid after it, and a login clears any password-change or enrollment hold left on the session by an earlier one.
+
+### Added
+
+- **`ADMIN_INITIAL_PASSWORD`** (`adminInitialPassword` in `BastillionConfig.properties`) sets the first admin password for an automated deployment. It must meet the password complexity rule, and it isn't forced to change. A value that doesn't meet the rule stops startup with an error before anything is created, so the next start is still a fresh install. See "Download and Run" in the README.
+
+### Changed
+
+- **Enrolling in OTP asks for a code.** After scanning the QR code or entering the setup key, enter the code the authenticator shows to finish enrolling.
+
+### Dependencies
+
+- `org.eclipse.jetty:jetty-server`, `jetty-security`, `org.eclipse.jetty.ee10:jetty-ee10-webapp` and `org.eclipse.jetty.ee10.websocket:jetty-ee10-websocket-jakarta-server` 12.1.15 → 12.1.16
+- `com.github.mwiede:jsch` 2.28.8 → 2.28.9
+- Test and build only: `org.apache.sshd:sshd-core`/`sshd-sftp` 2.20.1 → 2.21.0, `org.mockito:mockito-core`/`mockito-junit-jupiter` 5.24.0 → 5.25.0, `com.unboundid:unboundid-ldapsdk` 7.0.6 → 7.0.7, `maven-surefire-plugin` 3.6.1 → 3.7.0, `exec-maven-plugin` 3.7.0 → 3.8.0, `github/codeql-action` 4.39.4 → 4.39.7
+
+**Upgrade note:** no schema changes. If `admin` (or any local account) still uses `changeme`, it is sent to the password page at its next login and must change it. Scripts or deployment tooling that sign in with `changeme` on a new install need updating: read the password from `initialAdminPassword`, or set `ADMIN_INITIAL_PASSWORD`. New installs print the generated password once to the console, so check the console or the file after the first start.
+
 ## [6.0.5]
 
 ### Security
