@@ -8,6 +8,7 @@ package io.bastillion.manage.db;
 import io.bastillion.manage.model.Auth;
 import io.bastillion.manage.model.HostSystem;
 import io.bastillion.manage.util.DBUtils;
+import io.bastillion.manage.util.TerminalAccessUtil;
 
 import java.security.GeneralSecurityException;
 import java.sql.Connection;
@@ -154,6 +155,9 @@ public class SystemStatusDB {
      */
     private static List<HostSystem> getAllSystemStatus(Connection con, Long userId) throws SQLException {
 
+        // Drop rows for systems the user has lost since they were queued (TerminalAccessUtil)
+        TerminalAccessUtil.deleteUnentitledStatus(con, userId);
+
         List<HostSystem> hostSystemList = new ArrayList<>();
 
         try (PreparedStatement stmt = con.prepareStatement("select * from status where user_id=? order by id asc")) {
@@ -193,6 +197,9 @@ public class SystemStatusDB {
      */
     public static HostSystem getSystemStatus(Connection con, Long systemId, Long userId) throws SQLException {
 
+        // Drop rows for systems the user has lost since they were queued (TerminalAccessUtil)
+        TerminalAccessUtil.deleteUnentitledStatus(con, userId);
+
         HostSystem hostSystem = null;
 
         try (PreparedStatement stmt = con.prepareStatement("select * from status where id=? and user_id=?")) {
@@ -231,6 +238,9 @@ public class SystemStatusDB {
      * @return hostSystem systems for authorized_keys replacement
      */
     public static HostSystem getNextPendingSystem(Connection con, Long userId) throws SQLException {
+
+        // Drop rows for systems the user has lost since they were queued (TerminalAccessUtil)
+        TerminalAccessUtil.deleteUnentitledStatus(con, userId);
 
         HostSystem hostSystem = null;
 

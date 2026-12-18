@@ -13,6 +13,7 @@ import io.bastillion.manage.model.SortedSet;
 import io.bastillion.manage.model.User;
 import io.bastillion.manage.util.PasswordUtil;
 import io.bastillion.manage.util.RefreshAuthKeyUtil;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
@@ -94,6 +95,8 @@ public class UsersKtrl extends BaseKontroller {
             log.error(ex.toString(), ex);
             throw new ServletException(ex.toString(), ex);
         }
+        // An account changed from Manager to Administrator loses every system outside its profiles
+        TerminalAccessUtil.closeAllUnentitledTerminals();
 
         return retVal;
     }
@@ -106,6 +109,9 @@ public class UsersKtrl extends BaseKontroller {
                 UserDB.deleteUser(user.getId());
                 PublicKeyDB.deleteUserPublicKeys(user.getId());
                 RefreshAuthKeyUtil.refreshAllSystems();
+                // Its login token is gone too; this closes its terminals now rather than at
+                // their next heartbeat
+                TerminalAccessUtil.closeAllUnentitledTerminals();
             }
         } catch (SQLException | GeneralSecurityException ex) {
             log.error(ex.toString(), ex);

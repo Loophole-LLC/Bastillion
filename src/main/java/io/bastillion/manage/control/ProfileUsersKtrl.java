@@ -11,6 +11,7 @@ import io.bastillion.manage.db.UserProfileDB;
 import io.bastillion.manage.model.Profile;
 import io.bastillion.manage.model.SortedSet;
 import io.bastillion.manage.util.RefreshAuthKeyUtil;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
@@ -71,6 +72,8 @@ public class ProfileUsersKtrl extends BaseKontroller {
             }
         }
         RefreshAuthKeyUtil.refreshProfileSystems(profile.getId());
+        // Applies to terminals already open, not only to new ones (TerminalAccessUtil)
+        TerminalAccessUtil.closeAllUnentitledTerminals();
         return "redirect:/manage/viewProfiles.ktrl";
     }
 

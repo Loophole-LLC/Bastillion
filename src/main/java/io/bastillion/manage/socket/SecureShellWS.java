@@ -10,6 +10,7 @@ import io.bastillion.manage.model.SchSession;
 import io.bastillion.manage.model.UserSchSessions;
 import io.bastillion.manage.task.SentOutputTask;
 import io.bastillion.manage.util.SessionOutputUtil;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -145,6 +146,17 @@ public class SecureShellWS {
         // login was revoked, timed out or logged out can't send another keystroke - and an idle
         // but still-heartbeating terminal is closed within one heartbeat interval.
         if (closeIfNoLongerAuthenticated()) {
+            return;
+        }
+
+        // A still-valid login can lose systems: a Manager can take the user out of a profile,
+        // or the profile's systems away. Close those terminals before this message reaches
+        // any of them; on a heartbeat this bounds an idle terminal to one heartbeat interval.
+        try {
+            TerminalAccessUtil.closeUnentitledTerminals(sessionId);
+        } catch (SQLException | GeneralSecurityException ex) {
+            // Can't tell what the user may still reach: deliver nothing this time
+            log.error(ex.toString(), ex);
             return;
         }
 

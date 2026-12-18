@@ -14,6 +14,7 @@ import io.bastillion.manage.model.*;
 import io.bastillion.manage.util.LicenseUtil;
 import io.bastillion.manage.util.SSHUtil;
 import io.bastillion.manage.util.SshCertificateAuth;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
@@ -199,7 +200,7 @@ public class SystemKtrl extends BaseKontroller {
                 log.error(ex.toString(), ex);
                 throw new ServletException(ex.toString(), ex);
             }
-
+            TerminalAccessUtil.closeAllUnentitledTerminals();
         }
         return "redirect:/manage/viewSystems.ktrl?" + sortedSet.toQueryString();
     }

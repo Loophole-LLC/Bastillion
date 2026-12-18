@@ -8,6 +8,7 @@ package io.bastillion.manage.control;
 import io.bastillion.manage.db.ProfileDB;
 import io.bastillion.manage.model.Profile;
 import io.bastillion.manage.model.SortedSet;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
@@ -80,6 +81,8 @@ public class ProfileKtrl extends BaseKontroller {
                 log.error(ex.toString(), ex);
                 throw new ServletException(ex.toString(), ex);
             }
+            // Applies to terminals already open, not only to new ones (TerminalAccessUtil)
+            TerminalAccessUtil.closeAllUnentitledTerminals();
         }
         return "redirect:/manage/viewProfiles.ktrl?" + sortedSet.toQueryString();
     }

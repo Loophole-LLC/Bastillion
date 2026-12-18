@@ -22,6 +22,7 @@ import io.bastillion.manage.model.User;
 import io.bastillion.manage.model.UserSchSessions;
 import io.bastillion.manage.model.UserSettings;
 import io.bastillion.manage.util.SSHUtil;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import loophole.mvc.annotation.Kontrol;
 import loophole.mvc.annotation.MethodType;
 import loophole.mvc.annotation.Model;
@@ -230,22 +231,7 @@ public class SecureShellKtrl extends BaseKontroller {
         if (SecureShellKtrl.getUserSchSessionMap() != null) {
             UserSchSessions userSchSessions = SecureShellKtrl.getUserSchSessionMap().get(sessionId);
             if (userSchSessions != null) {
-                SchSession schSession = userSchSessions.getSchSessionMap().get(id);
-
-                //disconnect ssh session
-                if (schSession != null) {
-                    if (schSession.getChannel() != null)
-                        schSession.getChannel().disconnect();
-                    if (schSession.getSession() != null)
-                        schSession.getSession().disconnect();
-                    schSession.setChannel(null);
-                    schSession.setSession(null);
-                    schSession.setInputToChannel(null);
-                    schSession.setCommander(null);
-                    schSession.setOutFromChannel(null);
-                }
-                //remove from map
-                userSchSessions.getSchSessionMap().remove(id);
+                TerminalAccessUtil.disconnect(sessionId, id, userSchSessions.getSchSessionMap());
             }
         }
 
@@ -323,6 +309,15 @@ public class SecureShellKtrl extends BaseKontroller {
      */
     private void setSystemList(Long userId, Long sessionId) throws ServletException {
 
+
+        // Drop terminals on systems the user has lost before listing them or typing a script
+        // into them: the script runs in every open terminal of this login, over HTTP alone.
+        try {
+            TerminalAccessUtil.closeUnentitledTerminals(sessionId);
+        } catch (SQLException | GeneralSecurityException ex) {
+            log.error(ex.toString(), ex);
+            throw new ServletException(ex.toString(), ex);
+        }
 
         //check user map
         if (userSchSessionMap != null && !userSchSessionMap.isEmpty() && userSchSessionMap.get(sessionId) != null) {

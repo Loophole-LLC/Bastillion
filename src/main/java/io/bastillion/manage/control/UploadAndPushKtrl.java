@@ -12,6 +12,7 @@ import io.bastillion.manage.model.HostSystem;
 import io.bastillion.manage.model.SchSession;
 import io.bastillion.manage.util.DBUtils;
 import io.bastillion.manage.util.SSHUtil;
+import io.bastillion.manage.util.TerminalAccessUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -161,6 +162,10 @@ public class UploadAndPushKtrl extends BaseKontroller {
 
             Long userId = AuthUtil.getUserId(getRequest().getSession());
             Long sessionId = AuthUtil.getSessionId(getRequest().getSession());
+
+            // Push only through terminals on systems the user may still reach; the queue read
+            // below likewise skips systems lost since they were queued
+            TerminalAccessUtil.closeUnentitledTerminals(sessionId);
 
             //get next pending system
             pendingSystemStatus = SystemStatusDB.getNextPendingSystem(userId);
