@@ -194,7 +194,7 @@
         <dependency>
             <groupId>com.google.zxing</groupId>
             <artifactId>core</artifactId>
-            <version>3.5.4</version>
+            <version>3.6.0</version>
         </dependency>
 
         <!-- Jetty 12 (Jakarta EE 10), embedded - the app is its own server now (see
