@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.0.7]
+
+### Security
+
+- **High: a page on a sibling subdomain or another port could type into a user's open terminals.** The terminal WebSocket checked that the user was logged in, but not which page was connecting. Browsers send the `SameSite=Lax` session cookie to other HTTPS subdomains of the same domain and to other ports on the same host, so a page there, opened by a logged-in user with a terminal open, could run commands on the connected systems, read their output, and disconnect the terminals. The WebSocket handshake must now carry the session's CSRF token, which the terminal page sends. A connection without it is closed before it is tied to any terminal. Found by Dickson Wu (SEAL & CertiK) (GHSA-rj9x-cc3p-mjh2).
+
+### Dependencies
+
+- `com.h2database:h2` 2.5.252 → 2.6.260
+- `org.thymeleaf:thymeleaf` 3.1.7.RELEASE → 3.1.8.RELEASE
+- `com.github.mwiede:jsch` 2.28.9 → 2.28.10
+- `com.google.zxing:core` 3.5.4 → 3.6.0
+- Build only: `maven-enforcer-plugin` 3.7.0 → 3.8.0
+
 ## [6.0.6]
 
 ### Security

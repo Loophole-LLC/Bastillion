@@ -286,7 +286,7 @@
             } else {
                 ws_uri = "ws:";
             }
-            ws_uri += "//" + loc.host + loc.pathname + '/../terms.ws?t=' + new Date().getTime();
+            ws_uri += "//" + loc.host + loc.pathname + '/../terms.ws?_csrf=' + encodeURIComponent([[${session._csrf}]]);
 
             var connection = new WebSocket(ws_uri);
 

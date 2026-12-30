@@ -61,6 +61,18 @@ public class SecureShellWS {
             return;
         }
 
+        // CSRFFilter never sees the upgrade request either. Refuse a socket opened by any page
+        // other than Bastillion's own, before sessionId is set: onClose tears down every
+        // terminal of that session, so a refused socket must not know which one it is.
+        if (!Boolean.TRUE.equals(config.getUserProperties().get(GetHttpSessionConfigurator.CSRF_VALID))) {
+            try {
+                session.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Invalid CSRF token"));
+            } catch (IOException ex) {
+                log.error(ex.toString(), ex);
+            }
+            return;
+        }
+
         //set websocket timeout
         if (StringUtils.isNotEmpty(AppConfig.getProperty("websocketTimeout"))) {
             session.setMaxIdleTimeout(Long.parseLong(AppConfig.getProperty("websocketTimeout")) * 60000);

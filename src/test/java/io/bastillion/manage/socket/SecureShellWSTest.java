@@ -247,6 +247,36 @@ class SecureShellWSTest {
     }
 
     @Test
+    void rejectsAnAuthenticatedConnectionWithoutAValidCsrfToken() throws Exception {
+        // A page on a sibling subdomain or another port gets the session cookie sent for it, so
+        // the login is valid; only the missing token gives it away.
+        assertRejectedWithoutTouchingTerminals(Boolean.FALSE);
+    }
+
+    @Test
+    void rejectsAnAuthenticatedConnectionWhoseCsrfTokenWasNeverChecked() throws Exception {
+        assertRejectedWithoutTouchingTerminals(null);
+    }
+
+    private void assertRejectedWithoutTouchingTerminals(Boolean csrfValid) throws Exception {
+        authenticate();
+        setField("sessionId", null); // a new socket, not yet tied to a Bastillion session
+        registerOwnTerminal(1);
+        jakarta.websocket.Session wsSession = mock(jakarta.websocket.Session.class);
+        EndpointConfig config = mock(EndpointConfig.class);
+        HashMap<String, Object> properties = new HashMap<>();
+        properties.put(GetHttpSessionConfigurator.CSRF_VALID, csrfValid);
+        when(config.getUserProperties()).thenReturn(properties);
+
+        ws.onOpen(wsSession, config);
+        ws.onClose(); // the container calls this for the refused socket too
+
+        assertEquals(CloseReason.CloseCodes.VIOLATED_POLICY, closeCodeFrom(wsSession));
+        assertTrue(SecureShellKtrl.getUserSchSessionMap().containsKey(SESSION_ID),
+                "a refused socket must not tear down the user's open terminals");
+    }
+
+    @Test
     void doesNotThrowWhenClosingAnAlreadyBrokenSocketAfterRejectingAuth() throws Exception {
         setField("httpSession", null);
         jakarta.websocket.Session wsSession = mock(jakarta.websocket.Session.class);
